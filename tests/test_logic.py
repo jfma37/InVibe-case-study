@@ -176,3 +176,49 @@ def test_reset_all(conn, loaded):
     db.reset_all(conn)
     assert db.list_practices(conn) == []
     assert conn.execute("SELECT COUNT(*) FROM pagamenti").fetchone()[0] == 0
+
+
+def _demo_data():
+    import json
+    return json.loads(JSON_FILE.read_text(encoding="utf-8"))
+
+
+def test_reject_percent_sum_not_100(conn):
+    data = _demo_data()
+    data["installments"][2]["percent"] = 20  # 40+30+20 = 90
+    with pytest.raises(logic.ValidationError, match="sommano a 90"):
+        logic.import_practice(conn, data)
+    assert db.list_practices(conn) == []  # nessuna scrittura
+
+
+@pytest.mark.parametrize("mutate,msg", [
+    (lambda d: d.pop("virtual_iban"), "virtual_iban"),
+    (lambda d: d["participants"][0]["services"][0].update(amount_eur="0.00"), "maggiore di zero"),
+    (lambda d: d["participants"][0]["services"][0].update(amount_eur="abc"), "non numerico"),
+    (lambda d: d["turn"].update(start_date="12/07/2027"), "data non valida"),
+])
+def test_reject_invalid_json_fields(conn, mutate, msg):
+    data = _demo_data()
+    mutate(data)
+    with pytest.raises(logic.ValidationError, match=msg):
+        logic.import_practice(conn, data)
+    assert db.list_practices(conn) == []
+
+
+def test_reject_broken_json_and_csv(conn):
+    with pytest.raises(logic.ValidationError):
+        logic.import_practice_json(conn, "{non json")
+    with pytest.raises(logic.ValidationError, match="colonne mancanti"):
+        logic.import_payments_csv(conn, "id_movimento,data\nTX-1,2026-11-20\n")
+
+
+def test_csv_row_validation(conn, loaded):
+    rows = [
+        {"id_movimento": "TX-A", "data": "2026-12-01", "iban_virtuale": "DEMO-IBAN-1001",
+         "importo": "-5.00", "causale": "CASE-1001 Mario Rossi"},
+        {"id_movimento": "TX-B", "data": "boh", "iban_virtuale": "DEMO-IBAN-1001",
+         "importo": "5.00", "causale": "CASE-1001 Mario Rossi"},
+        {"id_movimento": "", "data": "2026-12-01", "iban_virtuale": "DEMO-IBAN-1001",
+         "importo": "5.00", "causale": "CASE-1001 Mario Rossi"},
+    ]
+    assert [r["status"] for r in logic.import_payments(conn, rows)] == ["invalid"] * 3

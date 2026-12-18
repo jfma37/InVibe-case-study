@@ -57,30 +57,46 @@ def show_import_banner(msg):
             show_table([r for r in pay_results if r["status"] in ("unmatched", "invalid")])
 
 
+def run_import(practice_json=None, payments_csv=None):
+    """Esegue gli import richiesti e salva esito o errore in session_state.
+
+    Un file non valido (ValidationError) mostra un messaggio pulito e non scrive nulla.
+    """
+    st.session_state.pop("import_error", None)
+    try:
+        status = logic.import_practice_json(conn, practice_json) if practice_json is not None else None
+        results = logic.import_payments_csv(conn, payments_csv) if payments_csv is not None else None
+        st.session_state["import_msg"] = (status, results)
+    except logic.ValidationError as e:
+        st.session_state.pop("import_msg", None)
+        st.session_state["import_error"] = str(e)
+
+
 # ---------- Import (barra laterale) ----------
 # L'esito va in st.session_state: al rerun le variabili locali sparirebbero.
 with st.sidebar:
     st.header("Importazione")
     if st.button("Carica dati demo da data/"):
-        st.session_state["import_msg"] = (
-            logic.import_practice_json(conn, (DATA_DIR / "prenotazione_demo_conforme_word.json").read_bytes()),
-            logic.import_payments_csv(conn, (DATA_DIR / "movimenti_bancari_demo_conforme_word.csv").read_bytes()),
-        )
+        run_import((DATA_DIR / "prenotazione_demo_conforme_word.json").read_bytes(),
+                   (DATA_DIR / "movimenti_bancari_demo_conforme_word.csv").read_bytes())
     st.divider()  # sopra: caricamento rapido demo; sotto: import manuale
     st.caption("Import manuale")
     json_file = st.file_uploader("Prenotazione (JSON)", type="json")
     if json_file and st.button("Importa pratica"):
-        st.session_state["import_msg"] = (logic.import_practice_json(conn, json_file.getvalue()), None)
+        run_import(practice_json=json_file.getvalue())
     csv_file = st.file_uploader("Movimenti bancari (CSV)", type="csv")
     if csv_file and st.button("Importa bonifici"):
-        st.session_state["import_msg"] = (None, logic.import_payments_csv(conn, csv_file.getvalue()))
+        run_import(payments_csv=csv_file.getvalue())
     st.divider()
     # In fondo alla sidebar: azzera il DB locale per rifare la demo da zero.
     if st.button("Reset demo (svuota DB)"):
         db.reset_all(conn)
         st.session_state.pop("import_msg", None)
+        st.session_state.pop("import_error", None)
         st.rerun()
 
+if st.session_state.get("import_error"):
+    st.error("Importazione annullata: " + st.session_state["import_error"])
 if st.session_state.get("import_msg"):
     show_import_banner(st.session_state["import_msg"])
 

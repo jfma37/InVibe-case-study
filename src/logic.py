@@ -10,8 +10,10 @@ import csv
 import io
 import json
 import re
+import sqlite3
 import unicodedata
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 try:  # import come pacchetto (pytest, streamlit con src nel path)
     from . import db
@@ -23,7 +25,92 @@ CENT = Decimal("0.01")
 ZERO = Decimal("0.00")
 
 
-def money(value) -> Decimal:
+class ValidationError(ValueError):
+    """File di input non valido: il messaggio è già pulito e mostrabile all'utente."""
+
+
+CSV_COLUMNS = ("id_movimento", "data", "iban_virtuale", "importo", "causale")
+
+
+def _is_iso_date(value) -> bool:
+    try:
+        date.fromisoformat(str(value))
+        return True
+    except ValueError:
+        return False
+
+
+def _positive_amount(value, where: str) -> Decimal:
+    """Importo > 0 oppure ValidationError (con indicazione di dove)."""
+    try:
+        amount = money(value)
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError(f"{where}: importo non numerico ({value!r})") from None
+    if amount <= ZERO:
+        raise ValidationError(f"{where}: l'importo deve essere maggiore di zero")
+    return amount
+
+
+def validate_practice(data) -> None:
+    """Validazione preventiva del JSON prenotazione, PRIMA di toccare il DB.
+
+    Controlla campi obbligatori, importi > 0, date ISO, numeri rata e somma
+    percentuali == 100. Solleva ValidationError con messaggio leggibile.
+    """
+    def need(obj, keys, where):
+        if not isinstance(obj, dict):
+            raise ValidationError(f"{where}: struttura non valida (atteso un oggetto)")
+        for k in keys:
+            if obj.get(k) in (None, "", []):
+                raise ValidationError(f"{where}: campo obbligatorio mancante '{k}'")
+
+    need(data, ("practice_id", "virtual_iban", "destination", "turn", "installments", "participants"), "Pratica")
+    need(data["turn"], ("start_date", "end_date"), "Turno")
+    for k in ("start_date", "end_date"):
+        if not _is_iso_date(data["turn"][k]):
+            raise ValidationError(f"Turno: data non valida '{k}' (atteso AAAA-MM-GG)")
+    if not isinstance(data["installments"], list) or not isinstance(data["participants"], list):
+        raise ValidationError("'installments' e 'participants' devono essere liste")
+    numbers, total_pct = set(), Decimal(0)
+    for i in data["installments"]:
+        need(i, ("number", "percent", "due_date"), "Rata")
+        if not _is_iso_date(i["due_date"]):
+            raise ValidationError(f"Rata {i['number']}: scadenza non valida (atteso AAAA-MM-GG)")
+        if i["number"] in numbers:
+            raise ValidationError(f"Rata {i['number']}: numero duplicato")
+        numbers.add(i["number"])
+        try:
+            pct = Decimal(str(i["percent"]))
+        except InvalidOperation:
+            raise ValidationError(f"Rata {i['number']}: percentuale non numerica") from None
+        if pct <= 0:
+            raise ValidationError(f"Rata {i['number']}: la percentuale deve essere maggiore di zero")
+        total_pct += pct
+    if total_pct != 100:
+        raise ValidationError(f"Le percentuali delle rate sommano a {total_pct}, devono sommare a 100")
+    ids = set()
+    for p in data["participants"]:
+        need(p, ("participant_id", "first_name", "last_name", "services"), "Partecipante")
+        if p["participant_id"] in ids:
+            raise ValidationError(f"Partecipante {p['participant_id']}: ID duplicato")
+        ids.add(p["participant_id"])
+        codes = set()
+        for sv in p["services"]:
+            need(sv, ("code", "name", "amount_eur"), f"Servizio di {p['participant_id']}")
+            if sv["code"] in codes:
+                raise ValidationError(f"Partecipante {p['participant_id']}: servizio '{sv['code']}' duplicato")
+            codes.add(sv["code"])
+            _positive_amount(sv["amount_eur"], f"Servizio {sv['code']} di {p['participant_id']}")
+
+
+def validate_payment_columns(fieldnames) -> None:
+    """Il CSV deve avere tutte le colonne attese (intestazione)."""
+    missing = [c for c in CSV_COLUMNS if c not in (fieldnames or [])]
+    if missing:
+        raise ValidationError("CSV non valido: colonne mancanti " + ", ".join(missing))
+
+
+def money(value: str | Decimal | int) -> Decimal:
     """Converte in Decimal (da str, mai da float) e arrotonda al centesimo ROUND_HALF_UP."""
     if isinstance(value, float):
         raise TypeError("Importi monetari: vietato float, usare str o Decimal")
@@ -59,7 +146,7 @@ def summarize_results(results: list[dict]) -> dict:
 
 # ---------- A2: creazione pratica ----------
 
-def split_installments(total: Decimal, percents) -> list[Decimal]:
+def split_installments(total: Decimal, percents: list[int | str | Decimal]) -> list[Decimal]:
     """Divide `total` secondo le percentuali.
 
     Esempio: 450.00 con 40/30/30 -> 180.00, 135.00 e 135.00 (= 450 - 180 - 135).
@@ -77,20 +164,20 @@ def split_installments(total: Decimal, percents) -> list[Decimal]:
     return amounts
 
 
-def import_practice(conn, data: dict) -> str:
+def import_practice(conn: sqlite3.Connection, data: dict) -> str:
     """Salva pratica, partecipanti, servizi e rate. Idempotente per practice_id.
 
     Ritorna 'imported' oppure 'duplicate' (in tal caso il DB non viene toccato,
     quindi i saldi già registrati restano invariati).
+    Solleva ValidationError se i dati non sono validi (nessuna scrittura).
     """
+    validate_practice(data)  # prima di qualsiasi scrittura
     # Idempotenza: se la pratica esiste già non si tocca nulla (saldi già registrati inclusi).
     if db.practice_exists(conn, data["practice_id"]):
         return "duplicate"
     # Si ordinano per numero: l'ordine delle rate nel JSON non è garantito.
     installments = sorted(data["installments"], key=lambda i: i["number"])
     percents = [i["percent"] for i in installments]
-    if sum(Decimal(str(p)) for p in percents) != 100:
-        raise ValueError("Le percentuali delle rate devono sommare a 100")
     with conn:  # transazione unica: o tutto o niente
         t = data["turn"]
         db.insert_practice(conn, data["practice_id"], data["virtual_iban"],
@@ -98,19 +185,23 @@ def import_practice(conn, data: dict) -> str:
         for p in data["participants"]:
             db.insert_participant(conn, p["participant_id"], data["practice_id"],
                                   p["first_name"], p["last_name"])
-            total = ZERO  # quota individuale = somma dei servizi del partecipante
-            for s in p["services"]:
-                amount = money(s["amount_eur"])
-                db.insert_service(conn, p["participant_id"], s["code"], s["name"], amount)
-                total += amount
+            services = [(sv["code"], sv["name"], money(sv["amount_eur"])) for sv in p["services"]]
+            db.insert_services(conn, p["participant_id"], services)
+            total = sum((a for _, _, a in services), ZERO)  # quota = somma dei servizi
             # Abbina ogni rata del JSON (scadenza) all'importo calcolato nello stesso ordine.
-            for inst, amount in zip(installments, split_installments(total, percents)):
-                db.insert_installment(conn, p["participant_id"], inst["number"], inst["due_date"], amount)
+            rate = [(i["number"], i["due_date"], amount)
+                    for i, amount in zip(installments, split_installments(total, percents))]
+            db.insert_installments(conn, p["participant_id"], rate)
     return "imported"
 
 
-def import_practice_json(conn, content: str | bytes) -> str:
-    return import_practice(conn, json.loads(content))
+def import_practice_json(conn: sqlite3.Connection, content: str | bytes) -> str:
+    """Come import_practice ma da testo JSON; JSON illeggibile -> ValidationError."""
+    try:
+        data = json.loads(content)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise ValidationError("JSON non valido: il file non è leggibile come JSON") from None
+    return import_practice(conn, data)
 
 
 # ---------- A3: bonifici ----------
@@ -125,7 +216,7 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", text.lower())).strip()
 
 
-def match_participant(conn, practice_id: str, causale: str):
+def match_participant(conn: sqlite3.Connection, practice_id: str, causale: str) -> sqlite3.Row | None:
     """Trova il partecipante dalla causale.
 
     La causale deve contenere practice_id, nome e cognome (case-insensitive, in
@@ -145,7 +236,7 @@ def match_participant(conn, practice_id: str, causale: str):
     return found[0] if len(found) == 1 else None
 
 
-def allocate_payment(conn, participant_id: str, amount: Decimal) -> Decimal:
+def allocate_payment(conn: sqlite3.Connection, participant_id: str, amount: Decimal) -> Decimal:
     """Imputa `amount` alle rate in ordine di scadenza; ritorna l'eccedenza non imputata.
 
     A cascata: si salda prima la rata 1; quel che avanza passa alla 2, poi alla 3.
@@ -162,7 +253,7 @@ def allocate_payment(conn, participant_id: str, amount: Decimal) -> Decimal:
     return remaining
 
 
-def import_payments(conn, rows) -> list[dict]:
+def import_payments(conn: sqlite3.Connection, rows) -> list[dict]:
     """Importa righe CSV (dict). Ritorna un esito per ogni movimento.
 
     Stati: 'imported', 'duplicate' (id_movimento già presente, ignorato),
@@ -177,21 +268,26 @@ def import_payments(conn, rows) -> list[dict]:
     return results
 
 
-def _import_rows(conn, rows, results):
+def _import_rows(conn: sqlite3.Connection, rows, results: list[dict]) -> None:
     for row in rows:
         mid = (row.get("id_movimento") or "").strip()
         res = {"id_movimento": mid, "status": "", "detail": ""}
         results.append(res)
+        # Validazione riga: id e data obbligatori, importo > 0 (riga scartata, il file prosegue).
+        if not mid:
+            res.update(status="invalid", detail="id_movimento mancante")
+            continue
+        if not _is_iso_date((row.get("data") or "").strip()):
+            res.update(status="invalid", detail="data non valida (atteso AAAA-MM-GG)")
+            continue
         # Idempotenza: un movimento già importato non viene riapplicato (niente doppio incasso).
         if db.payment_exists(conn, mid):
             res["status"] = "duplicate"
             continue
         try:
-            importo = money(row["importo"])
-            if importo <= ZERO:
-                raise ValueError("importo non positivo")
-        except Exception as e:  # importo mancante/non numerico/negativo
-            res.update(status="invalid", detail=f"importo non valido: {e}")
+            importo = _positive_amount(row.get("importo"), "importo")
+        except ValidationError as e:  # mancante, non numerico o <= 0
+            res.update(status="invalid", detail=str(e))
             continue
         # 1) L'IBAN virtuale individua la pratica; 2) la causale individua il partecipante.
         pratica = db.get_practice_by_iban(conn, (row.get("iban_virtuale") or "").strip())
@@ -212,15 +308,21 @@ def _import_rows(conn, rows, results):
             res["detail"] = f"eccedenza non imputata: {fmt(excess)}"
 
 
-def import_payments_csv(conn, content: str | bytes) -> list[dict]:
+def import_payments_csv(conn: sqlite3.Connection, content: str | bytes) -> list[dict]:
+    """Importa il CSV dei movimenti; intestazione/codifica errate -> ValidationError."""
     if isinstance(content, bytes):
-        content = content.decode("utf-8-sig")  # utf-8-sig elimina l'eventuale BOM di Excel
-    return import_payments(conn, csv.DictReader(io.StringIO(content)))
+        try:
+            content = content.decode("utf-8-sig")  # utf-8-sig elimina l'eventuale BOM di Excel
+        except UnicodeDecodeError:
+            raise ValidationError("CSV non valido: codifica non UTF-8") from None
+    reader = csv.DictReader(io.StringIO(content))
+    validate_payment_columns(reader.fieldnames)  # prima di toccare il DB
+    return import_payments(conn, reader)
 
 
 # ---------- A4: riepiloghi per la UI ----------
 
-def practice_summary(conn, practice_id: str) -> dict:
+def practice_summary(conn: sqlite3.Connection, practice_id: str) -> dict:
     """Costruisce tutti i dati da mostrare: partecipanti, rate, totali di pratica.
 
     Nulla è salvato: residui e totali sono calcolati qui sommando quote e rate individuali.

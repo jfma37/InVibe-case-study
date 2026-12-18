@@ -20,7 +20,8 @@ def connect(path: str = DEFAULT_DB) -> sqlite3.Connection:
     # Row permette di leggere le colonne per nome (riga["amount_due"]) invece che per posizione.
     conn.row_factory = sqlite3.Row
     # Le FK in SQLite valgono solo per la connessione corrente: vanno riattivate a ogni apertura.
-    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA foreign_keys = ON")   # FK attive (SQLite le ignora di default)
+    conn.execute("PRAGMA journal_mode = WAL")  # lettori e scrittore non si bloccano a vicenda
     # Lo schema usa CREATE TABLE IF NOT EXISTS, quindi eseguirlo a ogni avvio è idempotente
     # e non cancella i dati esistenti (persistenza dopo refresh/riavvio).
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -46,18 +47,22 @@ def insert_participant(conn, participant_id, practice_id, first_name, last_name)
     )
 
 
-def insert_service(conn, participant_id, code, name, amount: Decimal):
-    # L'importo Decimal viene salvato come stringa ('350.00'), mai come float.
-    conn.execute(
+def insert_services(conn, participant_id: str, services: list[tuple[str, str, Decimal]]):
+    """Inserimento multiplo (executemany). `services`: lista di (code, name, importo).
+
+    L'importo Decimal viene salvato come stringa ('350.00'), mai come float.
+    """
+    conn.executemany(
         "INSERT INTO servizi (participant_id, code, name, amount_eur) VALUES (?,?,?,?)",
-        (participant_id, code, name, str(amount)),
+        [(participant_id, code, name, str(amount)) for code, name, amount in services],
     )
 
 
-def insert_installment(conn, participant_id, number, due_date, amount_due: Decimal):
-    conn.execute(
+def insert_installments(conn, participant_id: str, rate: list[tuple[int, str, Decimal]]):
+    """Inserimento multiplo (executemany). `rate`: lista di (numero, scadenza ISO, importo)."""
+    conn.executemany(
         "INSERT INTO rate (participant_id, number, due_date, amount_due) VALUES (?,?,?,?)",
-        (participant_id, number, due_date, str(amount_due)),
+        [(participant_id, number, due, str(amount)) for number, due, amount in rate],
     )
 
 
