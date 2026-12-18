@@ -1,5 +1,11 @@
 """Interfaccia Streamlit minimale: import file, consultazione pratica.
 
+Struttura (Streamlit rieseguisce lo script dall'alto a ogni interazione):
+  1. barra laterale: import dati demo / upload JSON e CSV;
+  2. messaggio con l'esito dell'ultima importazione (tenuto in session_state);
+  3. consultazione: scelta pratica, totali, partecipanti (servizi e rate), movimenti.
+Nessun calcolo qui: tutto arriva da logic.practice_summary.
+
 Avvio: streamlit run src/app.py
 """
 import sys
@@ -17,6 +23,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 st.set_page_config(page_title="InVibe - Gestionale pratiche", layout="wide")
 st.title("InVibe - Gestione pagamenti di gruppo")
+# Ad ogni rerun si riapre il DB: i dati persistono su file, non in memoria.
 conn = db.connect()  # DB persistente invibe.db
 
 
@@ -26,6 +33,8 @@ def show_payment_results(results):
 
 
 # ---------- Import ----------
+# I pulsanti salvano l'esito in st.session_state perché alla pagina successiva
+# (rerun) le variabili locali sparirebbero e il messaggio non si vedrebbe.
 with st.sidebar:
     st.header("Importazione")
     if st.button("Carica dati demo da data/"):
@@ -40,6 +49,7 @@ with st.sidebar:
     if csv_file and st.button("Importa bonifici"):
         st.session_state["demo_msg"] = (None, logic.import_payments_csv(conn, csv_file.getvalue()))
 
+# Esito: (stato pratica, esiti bonifici); None dove l'operazione non è stata eseguita.
 msg = st.session_state.get("demo_msg")
 if msg:
     pratica_status, pay_results = msg
@@ -52,6 +62,7 @@ if msg:
         show_payment_results(pay_results)
 
 # ---------- Consultazione ----------
+# Se il DB è vuoto st.stop() interrompe lo script: il resto della pagina non viene disegnato.
 practices = db.list_practices(conn)
 if not practices:
     st.warning("Nessuna pratica. Usa la barra laterale per importare i dati.")
@@ -78,6 +89,7 @@ st.dataframe(pd.DataFrame([
     for n, a in sorted(t["rate"].items())
 ]), hide_index=True, width="stretch")
 
+# Un expander per partecipante: servizi, quota, incassato/residuo e le sue tre rate.
 st.subheader("Partecipanti")
 for part in s["participants"]:
     pp = part["participant"]

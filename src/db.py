@@ -17,13 +17,20 @@ DEFAULT_DB = os.environ.get("INVIBE_DB", str(ROOT / "invibe.db"))
 def connect(path: str = DEFAULT_DB) -> sqlite3.Connection:
     """Apre il DB (file persistente), attiva le FK e crea le tabelle se mancano."""
     conn = sqlite3.connect(path)
+    # Row permette di leggere le colonne per nome (riga["amount_due"]) invece che per posizione.
     conn.row_factory = sqlite3.Row
+    # Le FK in SQLite valgono solo per la connessione corrente: vanno riattivate a ogni apertura.
     conn.execute("PRAGMA foreign_keys = ON")
+    # Lo schema usa CREATE TABLE IF NOT EXISTS, quindi eseguirlo a ogni avvio è idempotente
+    # e non cancella i dati esistenti (persistenza dopo refresh/riavvio).
     conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
     return conn
 
 
 # ---------- Scrittura ----------
+# Nessuna funzione fa commit: la transazione (`with conn:`) è gestita da logic.py,
+# così pratica+partecipanti+servizi+rate vengono salvati tutti insieme o per niente.
+# Le query sono parametrizzate (?) per evitare SQL injection.
 
 def insert_practice(conn, practice_id, virtual_iban, destination, start_date, end_date):
     conn.execute(
@@ -40,6 +47,7 @@ def insert_participant(conn, participant_id, practice_id, first_name, last_name)
 
 
 def insert_service(conn, participant_id, code, name, amount: Decimal):
+    # L'importo Decimal viene salvato come stringa ('350.00'), mai come float.
     conn.execute(
         "INSERT INTO servizi (participant_id, code, name, amount_eur) VALUES (?,?,?,?)",
         (participant_id, code, name, str(amount)),
@@ -54,11 +62,13 @@ def insert_installment(conn, participant_id, number, due_date, amount_due: Decim
 
 
 def update_installment_paid(conn, installment_id, amount_paid: Decimal):
+    """Imposta il nuovo totale incassato di una rata (valore assoluto, non incremento)."""
     conn.execute("UPDATE rate SET amount_paid=? WHERE id=?", (str(amount_paid), installment_id))
 
 
 def insert_payment(conn, id_movimento, practice_id, participant_id, data_movimento,
                    iban_virtuale, importo: Decimal, causale, non_imputato: Decimal):
+    """Registra il movimento; la PK id_movimento impedisce di inserirlo due volte."""
     conn.execute(
         "INSERT INTO pagamenti VALUES (?,?,?,?,?,?,?,?)",
         (id_movimento, practice_id, participant_id, data_movimento,
@@ -67,6 +77,7 @@ def insert_payment(conn, id_movimento, practice_id, participant_id, data_movimen
 
 
 # ---------- Lettura ----------
+# Le righe restituite contengono importi come stringhe: chi le usa li converte in Decimal.
 
 def practice_exists(conn, practice_id) -> bool:
     return conn.execute("SELECT 1 FROM pratiche WHERE practice_id=?", (practice_id,)).fetchone() is not None

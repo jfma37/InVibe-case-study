@@ -2,19 +2,21 @@
 -- Gli importi sono salvati come TEXT (stringa decimale, es. '350.00') e letti
 -- con decimal.Decimal: SQLite non ha un tipo DECIMAL e REAL (float) introdurrebbe
 -- errori di arrotondamento sui soldi.
+-- In SQLite le chiavi esterne sono disattivate di default: vanno abilitate per ogni connessione
+-- (lo ripete anche db.connect). Senza, i vincoli REFERENCES sarebbero solo decorativi.
 PRAGMA foreign_keys = ON;
 
 -- Utenti: prevista a schema per il futuro (login/ruoli), non usata nella demo.
 CREATE TABLE IF NOT EXISTS utenti (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    email         TEXT NOT NULL UNIQUE,
+    email         TEXT NOT NULL UNIQUE,   -- UNIQUE: un solo account per indirizzo
     nome          TEXT,
     ruolo         TEXT NOT NULL DEFAULT 'operatore'  -- es. operatore / admin
 );
 
 CREATE TABLE IF NOT EXISTS pratiche (
-    practice_id   TEXT PRIMARY KEY,
-    virtual_iban  TEXT NOT NULL UNIQUE,   -- univoco: serve a riconoscere la pratica dal bonifico
+    practice_id   TEXT PRIMARY KEY,       -- es. CASE-1001, chiave naturale della pratica
+    virtual_iban  TEXT NOT NULL UNIQUE,   -- UNIQUE: un solo IBAN per pratica e viceversa; da qui si risale alla pratica dal bonifico
     destination   TEXT NOT NULL,
     start_date    TEXT NOT NULL,          -- ISO yyyy-mm-dd
     end_date      TEXT NOT NULL
@@ -22,30 +24,34 @@ CREATE TABLE IF NOT EXISTS pratiche (
 
 CREATE TABLE IF NOT EXISTS partecipanti (
     participant_id TEXT PRIMARY KEY,
-    practice_id    TEXT NOT NULL REFERENCES pratiche(practice_id),
+    practice_id    TEXT NOT NULL REFERENCES pratiche(practice_id),  -- FK: ogni partecipante appartiene a una pratica
     first_name     TEXT NOT NULL,
     last_name      TEXT NOT NULL
 );
 
+-- Servizi acquistati dal singolo partecipante; la quota individuale è la somma di amount_eur.
 CREATE TABLE IF NOT EXISTS servizi (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     participant_id TEXT NOT NULL REFERENCES partecipanti(participant_id),
     code           TEXT NOT NULL,
     name           TEXT NOT NULL,
     amount_eur     TEXT NOT NULL,
-    UNIQUE (participant_id, code)
+    UNIQUE (participant_id, code)         -- lo stesso servizio non può comparire due volte per la stessa persona
 );
 
+-- Tre rate per partecipante. Il residuo NON è salvato: si calcola come amount_due - amount_paid
+-- (evita incoerenze tra colonne ridondanti).
 CREATE TABLE IF NOT EXISTS rate (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     participant_id TEXT NOT NULL REFERENCES partecipanti(participant_id),
     number         INTEGER NOT NULL,
     due_date       TEXT NOT NULL,
     amount_due     TEXT NOT NULL,
-    amount_paid    TEXT NOT NULL DEFAULT '0.00',
-    UNIQUE (participant_id, number)
+    amount_paid    TEXT NOT NULL DEFAULT '0.00',  -- incassato imputato a questa rata
+    UNIQUE (participant_id, number)                -- una sola rata n. 1/2/3 per partecipante
 );
 
+-- Un movimento bancario attribuito a un partecipante. Può coprire più rate (imputazione a cascata).
 CREATE TABLE IF NOT EXISTS pagamenti (
     id_movimento   TEXT PRIMARY KEY,      -- PK = idempotenza dell'import del CSV
     practice_id    TEXT NOT NULL REFERENCES pratiche(practice_id),
