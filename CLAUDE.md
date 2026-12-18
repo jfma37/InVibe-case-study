@@ -1,0 +1,24 @@
+# CLAUDE.md - istruzioni per modifiche live
+
+Prototipo InVibe (case study): import prenotazione JSON, rate 40/30/30, import bonifici CSV, consultazione Streamlit.
+
+## Comandi
+- `pip install -r requirements.txt`
+- `pytest` (deve restare 100% verde)
+- `streamlit run src/app.py`
+
+## Mappa del codice
+- `schema.sql`: tabelle SQLite (importi come TEXT decimale).
+- `src/db.py`: solo accesso al DB (nessuna logica). DB file `invibe.db` (env `INVIBE_DB` per cambiarlo).
+- `src/logic.py`: `import_practice`, `split_installments` (rate), `match_participant` + `allocate_payment` + `import_payments` (bonifici), `practice_summary` (dati UI).
+- `src/app.py`: UI Streamlit, nessun calcolo.
+- `tests/test_logic.py`: valori attesi esatti sui dati in `data/`.
+
+## Regole
+- Mai `float` per i soldi: `Decimal` + `ROUND_HALF_UP` al centesimo (`logic.money`).
+- Ultima rata = quota - rate precedenti (mai calcolata con la percentuale).
+- Import idempotenti: `practice_id` e `id_movimento` già presenti vengono ignorati.
+- Imputazione bonifici: rate in ordine di numero/scadenza; eccedenza oltre l'ultima rata in `pagamenti.non_imputato`.
+- Bonifici non riconoscibili (IBAN/causale) non vengono registrati: esito `unmatched`.
+- Ogni modifica a logica/schema: aggiornare o aggiungere un test e rilanciare `pytest`.
+- Commenti in italiano nei file per spiegare il codice; cambiamenti minimi e mirati.
