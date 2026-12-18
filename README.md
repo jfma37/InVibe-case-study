@@ -85,4 +85,4 @@ La logica finanziaria (uso di `Decimal` con `ROUND_HALF_UP` e terza rata calcola
 I risultati attesi sui dati demo sono confermati da test automatici con valori esatti, che ho eseguito e riletto.
 Anche l'analisi dei rischi è stata validata manualmente e adattata al contesto di InVibe.
 Il codice generato è commentato per poterlo spiegare e modificare dal vivo.
-Tempo impiegato: circa 8-9 ore complessive tra progettazione dello schema dati, sviluppo, scrittura dei test automatici e analisi dei rischi.
+Tempo impiegato: circa 3 ore complessive tra progettazione dello schema dati, sviluppo, scrittura dei test automatici e analisi dei rischi.
