@@ -1,7 +1,12 @@
 """Interfaccia Streamlit minimale: import file, consultazione pratica.
 
-Avvio: streamlit run src/app.py
+Struttura (Streamlit rieseguisce lo script dall'alto a ogni interazione):
+  1. barra laterale: import dati demo / upload JSON e CSV / reset;
+  2. banner con l'esito dell'ultima importazione (tenuto in session_state);
+  3. consultazione: scelta pratica, totali, partecipanti (servizi e rate), movimenti.
 Nessun calcolo qui: tutto arriva da logic.py (importi sempre Decimal).
+
+Avvio: streamlit run src/app.py
 """
 import sys
 from decimal import Decimal
@@ -19,6 +24,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 st.set_page_config(page_title="InVibe - Gestionale Pratiche", layout="wide")
 st.title("InVibe - Gestione pagamenti di gruppo")
+# Ad ogni rerun si riapre il DB: i dati persistono su file, non in memoria.
 conn = db.connect()  # DB persistente invibe.db
 
 
@@ -44,6 +50,7 @@ def show_import_banner(msg):
 
 
 # ---------- Import (barra laterale) ----------
+# L'esito va in st.session_state: al rerun le variabili locali sparirebbero.
 with st.sidebar:
     st.header("Importazione")
     if st.button("Carica dati demo da data/"):
@@ -68,6 +75,7 @@ if st.session_state.get("import_msg"):
     show_import_banner(st.session_state["import_msg"])
 
 # ---------- Consultazione ----------
+# Se il DB è vuoto st.stop() interrompe lo script: il resto non viene disegnato.
 practices = db.list_practices(conn)
 if not practices:
     st.warning("Nessuna pratica. Usa la barra laterale per importare i dati.")
@@ -98,6 +106,7 @@ show_table([
     for n, a in sorted(t["rate"].items())
 ])
 
+# Un expander per partecipante: servizi, quota, incassato/residuo e le sue rate.
 st.subheader("Partecipanti")
 for part in s["participants"]:
     pp = part["participant"]

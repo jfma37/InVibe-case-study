@@ -83,6 +83,6 @@ Il residuo non è salvato ma calcolato (`amount_due - amount_paid`), per evitare
 Ho usato Claude Code per progettare lo schema SQLite, generare il codice Python/Streamlit e scrivere i test `pytest`.
 La logica finanziaria (uso di `Decimal` con `ROUND_HALF_UP` e terza rata calcolata per differenza) è stata verificata manualmente.
 I risultati attesi sui dati demo sono confermati da test automatici con valori esatti, che ho eseguito e riletto.
-Tempo impiegato: circa 2,5 ore tra progettazione, sviluppo con Claude Code, test e documentazione.
 Anche l'analisi dei rischi è stata validata manualmente e adattata al contesto di InVibe.
 Il codice generato è commentato per poterlo spiegare e modificare dal vivo.
+Tempo impiegato: circa 8-9 ore complessive tra progettazione dello schema dati, sviluppo, scrittura dei test automatici e analisi dei rischi.
