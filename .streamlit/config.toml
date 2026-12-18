@@ -1,0 +1,7 @@
+# Tema chiaro professionale per l'interfaccia Streamlit.
+[theme]
+base = "light"
+backgroundColor = "#F8FAFC"           # sfondo pagina
+secondaryBackgroundColor = "#FFFFFF"  # card, sidebar, widget
+textColor = "#0F172A"
+primaryColor = "#2563EB"              # pulsanti, barra di avanzamento

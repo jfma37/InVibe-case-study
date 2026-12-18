@@ -28,6 +28,14 @@ st.title("InVibe - Gestione pagamenti di gruppo")
 conn = db.connect()  # DB persistente invibe.db
 
 
+STATUS_ICON = {"Saldata": "🟢 Saldata", "Parziale": "🟡 Parziale", "Da pagare": "🔴 Da pagare"}
+
+
+def status_label(due, paid):
+    """Stato rata con indicatore colorato (solo visualizzazione)."""
+    return STATUS_ICON[installment_status(due, paid)]
+
+
 def show_table(rows):
     """Tabella a tutta larghezza senza indice."""
     st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
@@ -58,6 +66,8 @@ with st.sidebar:
             logic.import_practice_json(conn, (DATA_DIR / "prenotazione_demo_conforme_word.json").read_bytes()),
             logic.import_payments_csv(conn, (DATA_DIR / "movimenti_bancari_demo_conforme_word.csv").read_bytes()),
         )
+    st.divider()  # sopra: caricamento rapido demo; sotto: import manuale
+    st.caption("Import manuale")
     json_file = st.file_uploader("Prenotazione (JSON)", type="json")
     if json_file and st.button("Importa pratica"):
         st.session_state["import_msg"] = (logic.import_practice_json(conn, json_file.getvalue()), None)
@@ -93,36 +103,40 @@ c3.metric("Turno dal", fmt_date(p["start_date"]))
 c4.metric("Turno al", fmt_date(p["end_date"]))
 
 st.subheader("Totali pratica")
-c1, c2, c3 = st.columns(3)
-c1.metric("Quota totale", fmt(t["quota"]))
-c2.metric("Incassato", fmt(t["incassato"]))
-c3.metric("Residuo", fmt(t["residuo"]))
-# Percentuale incassata (Decimal; solo il valore passato a st.progress diventa float, è un dato grafico)
-pct = (t["incassato"] * 100 / t["quota"]) if t["quota"] else Decimal(0)
-st.progress(min(float(pct) / 100, 1.0), text=f"{pct:.1f}".replace(".", ",") + "% incassato sul totale")
+with st.container(border=True):
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Quota totale", fmt(t["quota"]))
+    c2.metric("Incassato", fmt(t["incassato"]))
+    c3.metric("Residuo", fmt(t["residuo"]))
+    # Percentuale incassata (Decimal; solo il valore passato a st.progress diventa float, è un dato grafico)
+    pct = (t["incassato"] * 100 / t["quota"]) if t["quota"] else Decimal(0)
+    st.markdown(f"**Incassato: {pct:.1f}%**".replace(".", ",") + f" ({fmt(t['incassato'])} su {fmt(t['quota'])})")
+    st.progress(min(float(pct) / 100, 1.0))
 show_table([
     {"Rata": n, "Dovuto": fmt(a["due"]), "Incassato": fmt(a["paid"]), "Residuo": fmt(a["residual"]),
-     "Stato": installment_status(a["due"], a["paid"])}
+     "Stato": status_label(a["due"], a["paid"])}
     for n, a in sorted(t["rate"].items())
 ])
 
-# Un expander per partecipante: servizi, quota, incassato/residuo e le sue rate.
+# Schede partecipante affiancate su 2 colonne (meno scroll): servizi, quota, incassato/residuo, rate.
 st.subheader("Partecipanti")
-for part in s["participants"]:
+cols = st.columns(2)
+for idx, part in enumerate(s["participants"]):
     pp = part["participant"]
-    with st.expander(f"{pp['first_name']} {pp['last_name']} ({pp['participant_id']}) - quota {fmt(part['quota'])}", expanded=True):
+    with cols[idx % 2], st.container(border=True):
+        st.markdown(f"**{pp['first_name']} {pp['last_name']}** ({pp['participant_id']})")
         show_table([
             {"Codice": x["code"], "Servizio": x["name"], "Importo": fmt(logic.money(x["amount_eur"]))}
             for x in part["services"]
         ])
         c1, c2, c3 = st.columns(3)
-        c1.metric("Quota individuale", fmt(part["quota"]))
+        c1.metric("Quota", fmt(part["quota"]))
         c2.metric("Incassato", fmt(part["paid"]))
         c3.metric("Residuo", fmt(part["residual"]))
         show_table([
             {"Rata": r["number"], "Scadenza": fmt_date(r["due_date"]), "Dovuto": fmt(r["due"]),
              "Incassato": fmt(r["paid"]), "Residuo": fmt(r["residual"]),
-             "Stato": installment_status(r["due"], r["paid"])}
+             "Stato": status_label(r["due"], r["paid"])}
             for r in part["rate"]
         ])
 
