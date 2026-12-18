@@ -10,14 +10,14 @@ pytest                            # test automatici
 streamlit run src/app.py          # interfaccia web
 ```
 
-Nell'app: pulsante **"Carica dati demo da data/"** (importa JSON + CSV demo) oppure i due file uploader nella barra laterale. I dati restano salvati in `invibe.db` (SQLite locale, ignorato da git).
+Nell'app: pulsante **"Carica dati demo da data/"** (importa JSON + CSV demo) oppure i due file uploader nella barra laterale. Dopo ogni import un banner riassume importati / duplicati ignorati / non abbinati. Utilità: pulsante **"Reset demo (svuota DB)"** in fondo alla sidebar per azzerare il database locale e rifare la demo da zero. I dati restano salvati in `invibe.db` (SQLite locale, ignorato da git).
 
 **Funzionalità completate**
 - Import pratica da JSON (pratica, partecipanti, servizi), quota = somma dei servizi.
 - 3 rate (40/30/30): le prime arrotondate al centesimo, l'ultima per differenza, quindi la somma delle rate è sempre uguale alla quota.
 - Import bonifici da CSV: pratica da IBAN virtuale, partecipante da `practice_id` + nome e cognome nella causale (case-insensitive, ordine libero, accenti/punteggiatura ignorati); imputazione per scadenza con eccedenza che passa alla rata successiva.
 - Idempotenza: reimportare la stessa pratica o gli stessi `id_movimento` non crea duplicati né altera i saldi.
-- Consultazione: intestazione e totali pratica, riepilogo per rata, dettaglio partecipanti (servizi, quota, incassato, residuo, rate), elenco movimenti.
+- Consultazione: intestazione e totali pratica con barra di avanzamento dell'incassato, riepilogo per rata con stato (Saldata / Parziale / Da pagare), importi in formato `150,00 €` e date `GG/MM/AAAA`, dettaglio partecipanti (servizi, quota, incassato, residuo, rate), elenco movimenti.
 - Importi sempre `decimal.Decimal` con `ROUND_HALF_UP` (mai `float`); nel DB salvati come testo decimale.
 
 **Semplificazioni**: nessun login/RBAC (la tabella `utenti` è solo prevista), nessuna integrazione bancaria live (solo CSV), nessun bonifico cumulativo per più partecipanti.
@@ -41,6 +41,31 @@ Schema in `schema.sql` (chiavi primarie/esterne, FK attive). Importi come testo 
 | **Pagamento** (`pagamenti`) | `id_movimento` (PK), `practice_id` (FK), `participant_id` (FK), data, IBAN, importo, causale, `non_imputato` | N pagamenti → 1 pratica e → 1 partecipante; un pagamento può coprire più rate |
 | **Utente** (`utenti`) | `id` (PK), email (UNIQUE), nome, ruolo | Prevista per login/ruoli futuri; nessuna FK, non usata nella demo |
 
+```mermaid
+erDiagram
+    PRATICA ||--o{ PARTECIPANTE : "ha"
+    PRATICA ||--o{ PAGAMENTO : "riceve"
+    PARTECIPANTE ||--o{ SERVIZIO : "acquista"
+    PARTECIPANTE ||--o{ RATA : "deve"
+    PARTECIPANTE ||--o{ PAGAMENTO : "versa"
+    PRATICA { text practice_id PK
+              text virtual_iban UK }
+    PARTECIPANTE { text participant_id PK
+                   text practice_id FK }
+    SERVIZIO { int id PK
+               text participant_id FK }
+    RATA { int id PK
+           text participant_id FK
+           int number }
+    PAGAMENTO { text id_movimento PK
+                text practice_id FK
+                text participant_id FK }
+    UTENTE { int id PK
+             text email UK }
+```
+
+Versione testuale: `pratiche 1─N partecipanti 1─N (servizi | rate | pagamenti)` e `pratiche 1─N pagamenti`; `utenti` è isolata. Indici su tutte le FK e su `pratiche(virtual_iban)`.
+
 Il residuo non è salvato ma calcolato (`amount_due - amount_paid`), per evitare incoerenze.
 
 ## 3. Analisi dei rischi (Parte B)
@@ -58,5 +83,6 @@ Il residuo non è salvato ma calcolato (`amount_due - amount_paid`), per evitare
 Ho usato Claude Code per progettare lo schema SQLite, generare il codice Python/Streamlit e scrivere i test `pytest`.
 La logica finanziaria (uso di `Decimal` con `ROUND_HALF_UP` e terza rata calcolata per differenza) è stata verificata manualmente.
 I risultati attesi sui dati demo sono confermati da test automatici con valori esatti, che ho eseguito e riletto.
+Tempo impiegato: circa 2,5 ore tra progettazione, sviluppo con Claude Code, test e documentazione.
 Anche l'analisi dei rischi è stata validata manualmente e adattata al contesto di InVibe.
 Il codice generato è commentato per poterlo spiegare e modificare dal vivo.

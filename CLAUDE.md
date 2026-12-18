@@ -22,3 +22,10 @@ Prototipo InVibe (case study): import prenotazione JSON, rate 40/30/30, import b
 - Bonifici non riconoscibili (IBAN/causale) non vengono registrati: esito `unmatched`.
 - Ogni modifica a logica/schema: aggiornare o aggiungere un test e rilanciare `pytest`.
 - Commenti in italiano nei file per spiegare il codice; cambiamenti minimi e mirati.
+
+## Commenti e risparmio token
+- Commenti in italiano, concisi, solo nei punti chiave (perche', non cosa); docstring brevi su ogni funzione pubblica.
+- Non rileggere file gia' visti e non rieseguire l'intera suite se nulla e' cambiato; dopo un fallimento rilancia solo i test falliti.
+- Output e spiegazioni brevi: solo quello che serve alla richiesta.
+- Formati UI: importi `1.234,50 €`, date `GG/MM/AAAA` (solo a video; nel DB importi testo decimale e date ISO). Stato rata: Saldata / Parziale / Da pagare.
+- Import JSON/CSV in transazione atomica (`with conn:`); `db.reset_all` svuota i dati (pulsante "Reset demo").

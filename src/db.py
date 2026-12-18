@@ -66,6 +66,13 @@ def insert_payment(conn, id_movimento, practice_id, participant_id, data_movimen
     )
 
 
+def reset_all(conn):
+    """Svuota i dati (demo/test). Ordine: prima le tabelle figlie, per rispettare le FK."""
+    with conn:
+        for table in ("pagamenti", "rate", "servizi", "partecipanti", "pratiche"):
+            conn.execute(f"DELETE FROM {table}")
+
+
 # ---------- Lettura ----------
 
 def practice_exists(conn, practice_id) -> bool:

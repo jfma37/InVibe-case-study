@@ -109,7 +109,7 @@ def test_overpayment_spills_over_then_excess(conn, loaded):
     rows = [{"id_movimento": "TX-10", "data": "2026-12-02", "iban_virtuale": "DEMO-IBAN-1001",
              "importo": "150.00", "causale": "CASE-1001 Giulia Bianchi"}]
     res = logic.import_payments(conn, rows)[0]
-    assert "100.00" in res["detail"]
+    assert "100,00" in res["detail"]  # formato italiano
     p = by_name(logic.practice_summary(conn, "CASE-1001"), "Bianchi")
     assert p["residual"] == D("0.00")
     assert conn.execute("SELECT non_imputato FROM pagamenti WHERE id_movimento='TX-10'").fetchone()[0] == "100.00"
@@ -133,3 +133,46 @@ def test_invalid_amount(conn, loaded):
     rows = [{"id_movimento": "TX-Y", "data": "2026-12-01", "iban_virtuale": "DEMO-IBAN-1001",
              "importo": "abc", "causale": "CASE-1001 Mario Rossi"}]
     assert logic.import_payments(conn, rows)[0]["status"] == "invalid"
+
+
+def test_overpayment_rata1_to_rata2(conn, loaded):
+    # Mario: rata1 ha 30.00 residui. Un bonifico da 100.00 salda la rata1 (30.00)
+    # e i 70.00 restanti passano alla rata2.
+    rows = [{"id_movimento": "TX-11", "data": "2026-12-03", "iban_virtuale": "DEMO-IBAN-1001",
+             "importo": "100.00", "causale": "CASE-1001 Mario Rossi"}]
+    assert logic.import_payments(conn, rows)[0]["status"] == "imported"
+    p = by_name(logic.practice_summary(conn, "CASE-1001"), "Rossi")
+    assert rate_values(p, "paid") == [D("180.00"), D("70.00"), D("0.00")]
+    assert rate_values(p, "residual") == [D("0.00"), D("65.00"), D("135.00")]
+    assert p["paid"] == D("250.00") and p["residual"] == D("200.00")
+
+
+def test_third_installment_by_difference_on_practice(conn):
+    # 100.01: 40% = 40.004 -> 40.00 ; 30% = 30.003 -> 30.00 ; terza per differenza = 30.01
+    # (30% arrotondato darebbe 30.00 e la somma delle rate sarebbe 100.00, 0.01 sotto la quota)
+    data = {"practice_id": "T-1", "virtual_iban": "IBAN-T1", "destination": "X",
+            "turn": {"start_date": "2027-01-01", "end_date": "2027-01-08"},
+            "installments": [{"number": 1, "percent": 40, "due_date": "2026-12-01"},
+                             {"number": 2, "percent": 30, "due_date": "2027-01-01"},
+                             {"number": 3, "percent": 30, "due_date": "2027-02-01"}],
+            "participants": [{"participant_id": "Q-1", "first_name": "A", "last_name": "B",
+                              "services": [{"code": "S", "name": "S", "amount_eur": "100.01"}]}]}
+    assert logic.import_practice(conn, data) == "imported"
+    p = logic.practice_summary(conn, "T-1")["participants"][0]
+    assert rate_values(p, "due") == [D("40.00"), D("30.00"), D("30.01")]
+    assert sum(rate_values(p, "due")) == D("100.01")
+
+
+def test_formats_and_status():
+    assert logic.fmt(D("150")) == "150,00 €"
+    assert logic.fmt(D("1234.5")) == "1.234,50 €"
+    assert logic.fmt_date("2027-07-12") == "12/07/2027"
+    assert logic.installment_status(D("10.00"), D("10.00")) == "Saldata"
+    assert logic.installment_status(D("10.00"), D("4.00")) == "Parziale"
+    assert logic.installment_status(D("10.00"), D("0.00")) == "Da pagare"
+
+
+def test_reset_all(conn, loaded):
+    db.reset_all(conn)
+    assert db.list_practices(conn) == []
+    assert conn.execute("SELECT COUNT(*) FROM pagamenti").fetchone()[0] == 0

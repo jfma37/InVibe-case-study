@@ -56,3 +56,13 @@ CREATE TABLE IF NOT EXISTS pagamenti (
     causale        TEXT NOT NULL,
     non_imputato   TEXT NOT NULL DEFAULT '0.00'  -- eccedenza oltre il totale delle rate
 );
+
+-- Indici: velocizzano i JOIN/lookup sulle chiavi esterne e il riconoscimento
+-- della pratica dall'IBAN virtuale (virtual_iban e' gia' UNIQUE, ma l'indice
+-- esplicito rende l'intento chiaro).
+CREATE INDEX IF NOT EXISTS idx_pratiche_virtual_iban ON pratiche(virtual_iban);
+CREATE INDEX IF NOT EXISTS idx_partecipanti_practice ON partecipanti(practice_id);
+CREATE INDEX IF NOT EXISTS idx_servizi_participant   ON servizi(participant_id);
+CREATE INDEX IF NOT EXISTS idx_rate_participant      ON rate(participant_id);
+CREATE INDEX IF NOT EXISTS idx_pagamenti_practice    ON pagamenti(practice_id);
+CREATE INDEX IF NOT EXISTS idx_pagamenti_participant ON pagamenti(participant_id);

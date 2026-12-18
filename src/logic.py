@@ -27,8 +27,30 @@ def money(value) -> Decimal:
 
 
 def fmt(value: Decimal) -> str:
-    """Formatta un importo per la UI, es. '150.00 €'."""
-    return f"{value:.2f} €"
+    """Importo in formato italiano per la UI: '1.234,50 €' (virgola decimale, punto migliaia)."""
+    s = f"{value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{s} €"
+
+
+def fmt_date(iso: str) -> str:
+    """'2027-07-12' -> '12/07/2027' (solo visualizzazione: nel DB resta ISO)."""
+    y, m, d = iso.split("-")
+    return f"{d}/{m}/{y}"
+
+
+def installment_status(due: Decimal, paid: Decimal) -> str:
+    """Stato di una rata: Saldata (residuo 0), Parziale (qualcosa incassato), Da pagare."""
+    if due - paid == ZERO:
+        return "Saldata"
+    return "Parziale" if paid > ZERO else "Da pagare"
+
+
+def summarize_results(results: list[dict]) -> dict:
+    """Conta gli esiti dell'import bonifici per stato (imported/duplicate/unmatched/invalid)."""
+    counts = {"imported": 0, "duplicate": 0, "unmatched": 0, "invalid": 0}
+    for r in results:
+        counts[r["status"]] += 1
+    return counts
 
 
 # ---------- A2: creazione pratica ----------
@@ -126,6 +148,14 @@ def import_payments(conn, rows) -> list[dict]:
     'invalid' (importo/data non validi).
     """
     results = []
+    # Transazione unica sull'intero file: se qualcosa va storto (eccezione) non
+    # resta nessun movimento a meta'. Le righe scartate (unmatched/invalid) non sono errori.
+    with conn:
+        _import_rows(conn, rows, results)
+    return results
+
+
+def _import_rows(conn, rows, results):
     for row in rows:
         mid = (row.get("id_movimento") or "").strip()
         res = {"id_movimento": mid, "status": "", "detail": ""}
@@ -148,15 +178,14 @@ def import_payments(conn, rows) -> list[dict]:
         if part is None:
             res.update(status="unmatched", detail="partecipante non riconosciuto dalla causale")
             continue
-        with conn:  # pagamento + aggiornamento rate in un'unica transazione
-            excess = allocate_payment(conn, part["participant_id"], importo)
-            db.insert_payment(conn, mid, pratica["practice_id"], part["participant_id"],
-                              row["data"].strip(), row["iban_virtuale"].strip(), importo,
-                              row["causale"], excess)
+        # pagamento + aggiornamento rate: stessa transazione del file
+        excess = allocate_payment(conn, part["participant_id"], importo)
+        db.insert_payment(conn, mid, pratica["practice_id"], part["participant_id"],
+                          row["data"].strip(), row["iban_virtuale"].strip(), importo,
+                          row["causale"], excess)
         res["status"] = "imported"
         if excess > ZERO:
             res["detail"] = f"eccedenza non imputata: {fmt(excess)}"
-    return results
 
 
 def import_payments_csv(conn, content: str | bytes) -> list[dict]:
