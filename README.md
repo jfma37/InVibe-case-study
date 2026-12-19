@@ -23,7 +23,7 @@ Nell'app: pulsante **"Carica dati demo da data/"** (importa JSON + CSV demo) opp
 **Semplificazioni**: nessun login/RBAC (la tabella `utenti` è solo prevista), nessuna integrazione bancaria live (solo CSV), nessun bonifico cumulativo per più partecipanti.
 
 **Limiti noti**
-- Un bonifico con causale non riconosciuta o ambigua non viene registrato (esito `unmatched` mostrato a video): va gestito a mano.
+- Un bonifico con causale non riconosciuta o ambigua non viene registrato (esito `unmatched`): va gestito a mano.
 - Un'eccedenza oltre il totale delle rate resta in `pagamenti.non_imputato`, senza rimborso/gestione.
 - Nessuna modifica di pratica dopo l'import (servizi, ritiri) e nessun ricalcolo delle rate.
 - SQLite su file singolo: pensato per una demo, non per scritture concorrenti.
