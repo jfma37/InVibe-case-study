@@ -80,7 +80,7 @@ Il residuo non è salvato ma calcolato (`amount_due - amount_paid`), per evitare
 
 ## 4. Utilizzo dell'AI
 
-Ho usato Claude Code per progettare lo schema SQLite, generare il codice Python/Streamlit e scrivere i test `pytest`.
+Ho usato Claude Code (Modello: Sonnet 5.5 con livello di Effort tra il Medium ed High) per progettare lo schema SQLite, generare il codice Python/Streamlit e scrivere i test `pytest`.
 La logica finanziaria (uso di `Decimal` con `ROUND_HALF_UP` e terza rata calcolata per differenza) è stata verificata manualmente.
 I risultati attesi sui dati demo sono confermati da test automatici con valori esatti, che ho eseguito e riletto.
 Anche l'analisi dei rischi è stata validata manualmente e adattata al contesto di InVibe.
